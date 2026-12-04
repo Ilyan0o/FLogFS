@@ -1494,9 +1494,11 @@ flog_result_t flog_flush_write (flog_write_file_t * file ){
 
 
 void flog_prealloc_iterate() {
-	flog_block_alloc_t block;
-	block = flog_allocate_block_iterate();
-	flog_prealloc_push(block.block, block.age);
+    flog_block_alloc_t block = flog_allocate_block_iterate();
+
+    if (block.block != FLOG_BLOCK_IDX_INVALID) {
+        flog_prealloc_push(block.block, block.age);
+    }
 }
 
 
@@ -1573,23 +1575,45 @@ uint_fast8_t flog_age_is_sufficient(int32_t threshold,
 }
 
 static flog_block_alloc_t flog_prealloc_pop(int32_t threshold) {
-	flog_block_alloc_t block;
-	if((flogfs.prealloc.n == 0) ||
-	   !flog_age_is_sufficient(threshold, flogfs.prealloc.blocks[0].age)){
-		block.block = FLOG_BLOCK_IDX_INVALID;
-		return block;
-	}
+    flog_block_alloc_t block;
+    block.block = FLOG_BLOCK_IDX_INVALID;
+    block.age = 0;
 
-	block.block = flogfs.prealloc.blocks[0].block;
-	block.age = flogfs.prealloc.blocks[0].age;
+    while (flogfs.prealloc.n > 0) {
+        block.block = flogfs.prealloc.blocks[0].block;
+        block.age = flogfs.prealloc.blocks[0].age;
 
-	// Shift all of the other entries forward
-	flogfs.prealloc.n -= 1;
-	for(flog_block_idx_t i = 0; i < flogfs.prealloc.n; i++){
-		flogfs.prealloc.blocks[i].age = flogfs.prealloc.blocks[i + 1].age;
-		flogfs.prealloc.blocks[i].block = flogfs.prealloc.blocks[i + 1].block;
-	}
-	return block;
+        bool is_free =
+            block.block < FS_NUM_BLOCKS &&
+            (flogfs.free_block_bitmap[block.block / 8] &
+             (1 << (block.block % 8)));
+
+        if (is_free &&
+            !flog_age_is_sufficient(threshold, block.age)) {
+            break;
+        }
+
+        // Remove the candidate from the preallocation list.
+        flogfs.prealloc.age_sum -= block.age;
+        flogfs.prealloc.n -= 1;
+
+        for (flog_block_idx_t i = 0; i < flogfs.prealloc.n; i++) {
+            flogfs.prealloc.blocks[i] =
+                flogfs.prealloc.blocks[i + 1];
+        }
+
+        if (is_free) {
+            // Mark the allocated block as occupied.
+            flogfs.free_block_bitmap[block.block / 8] &=
+                ~(1 << (block.block % 8));
+
+            return block;
+        }
+    }
+
+    block.block = FLOG_BLOCK_IDX_INVALID;
+    block.age = 0;
+    return block;
 }
 
 static flog_result_t flog_open_page(uint16_t block, uint16_t page){
