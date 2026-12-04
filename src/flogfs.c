@@ -556,6 +556,12 @@ flog_result_t flogfs_mount(){
 			flash_debug_warn("FLogFS:" LINESTR);
 			continue;
 		}
+
+		//Test for 2048 sectorsize
+		// Open the page containing the initialization sector
+		if(FLOG_FAILURE == flog_open_sector(i, FLOG_INIT_SECTOR)){
+			continue;
+		}
 		// Read the sector 0 spare to identify valid blocks
                 flash_read_spare((uint8_t *)&spare_buffer_union.spare_buffer, FLOG_INIT_SECTOR);
 		
@@ -1246,6 +1252,13 @@ flog_result_t flogfs_close_write(flog_write_file_t * file){
 
 	result = flog_flush_write(file);
 
+	// Commit a newly allocated block before closing the file.
+	if (result == FLOG_SUCCESS &&
+		flogfs.dirty_block.block != FLOG_BLOCK_IDX_INVALID &&
+		flogfs.dirty_block.file == file) {
+		result = flog_flush_write(file);
+	}
+
 	flash_unlock();
 	flog_unlock_fs();
 
@@ -1400,10 +1413,10 @@ flog_result_t flog_commit_file_sector(flog_write_file_t * file,
 		file_tail_sector_header->next_age = next_block.age + 1;
 		file_tail_sector_header->next_block = next_block.block;
 		file_tail_sector_header->timestamp = ++flogfs.t;
-		file->bytes_in_block +=
-			FS_SECTOR_SIZE - sizeof(flog_file_tail_sector_header_t);
+		file->bytes_in_block += n;
+
 		file_sector_spare.nbytes =
-			FS_SECTOR_SIZE - sizeof(flog_file_tail_sector_header_t);
+			file->offset + n - sizeof(flog_file_tail_sector_header_t);
 		file_tail_sector_header->bytes_in_block = file->bytes_in_block;
 
 		flog_open_sector(file->block, FLOG_TAIL_SECTOR);
@@ -1931,14 +1944,14 @@ flog_block_alloc_t flog_allocate_block(int32_t threshold){
 }
 
 uint16_t flog_increment_sector(uint16_t sector){
-	switch(sector){
-	case FLOG_TAIL_SECTOR - 1:
-		return FS_SECTORS_PER_PAGE;
-	case FS_SECTORS_PER_BLOCK - 1:
-		return FLOG_TAIL_SECTOR;
-	default:
-		return sector + 1;
-	}
+    switch(sector){
+    case FLOG_TAIL_SECTOR - 1:
+        return FLOG_TAIL_SECTOR + 1;
+    case FS_SECTORS_PER_BLOCK - 1:
+        return FLOG_TAIL_SECTOR;
+    default:
+        return sector + 1;
+    }
 }
 
 flog_file_find_result_t flog_find_file(char const * filename,
