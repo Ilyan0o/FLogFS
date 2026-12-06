@@ -1758,11 +1758,11 @@ flog_result_t flog_inode_prepare_new (flog_inode_iterator_t * iter) {
 		block_alloc = flog_allocate_block(0);
 		if(block_alloc.block == FLOG_BLOCK_IDX_INVALID){
 			// Couldn't allocate a new block!
+			flash_debug_warn("FLogFS: inode block allocation failed");
 			flog_unlock_allocate();
 			return FLOG_FAILURE;
 		}
 
-		flogfs.num_free_blocks -= 1;
 
 		flog_unlock_allocate();
 
